@@ -104,6 +104,7 @@ APK in das Browser-Fenster ziehen installiert die App (auch `.xapk/.apks/.apkm`)
 | `--admin-password PW` | Login-Passwort der Web-UI (User `admin`) | verdeckt fragen / generieren |
 | `--version V` | Tinydroid-Version pinnen (z. B. `0.11.5`) | neueste |
 | `--offline` | Apps haben kein Netz (`--net` weglassen) | Apps mit Netz (`--net`) |
+| `--net` | Apps dürfen ins Netz (Default; für `--update` zum Wiederaktivieren) | an |
 | `--adb` | `adb` in der Laufzeit auf `127.0.0.1:5555` im CT | aus |
 | `--force` | vorhandenen CT gleichen Hostnamens neu anlegen | – |
 | `--update` | Release aktualisieren; Daten + Passwort bleiben | – |
@@ -340,14 +341,70 @@ der Zusammenfassung.
 - **Mock-PVE-Harness:** `bash harness/run.sh` – testet Installer, Storage-/
   Template-Auswahl, ID-Kollisionen, One-Liner-Formen, Update (Sentinel, Env,
   Version), Status, Uninstall, `--force`, Fehlerkette, Port-/Passwortregeln und
-  die eingebettete Payload gegen `deploy/` + `web/` (Ergebnis: 116/116 Assertions
+  die eingebettete Payload gegen `deploy/` + `web/` (Ergebnis: 118/118 Assertions
   grün, Stand 2026-12-29).
 - **Inner-Script:** `bash -n` (auch mit minimalem PATH), `shellcheck`, Payload-
   Vergleich gegen `deploy/` + `web/`.
 - **UI-/PWA-Check:** `python3 harness/ui_check.py --base http://<CT-IP>:8080 --password '<Admin-PW>' [--save-previews]`
   (Playwright/Chromium: Login, Canvas/WebSocket, Mobile 320–430 px, Desktop
   768–1920 px, PWA-Manifest/Icons/Service Worker, Offline-Seite).
-- **Live-Test auf Proxmox VE:** siehe unten (wird nach dem Test ergänzt).
+### Live-Test auf Proxmox VE
+
+**Real auf Proxmox VE 9.1.1 getestet (2026-12-29, ProxSmartHome `10.120.1.11`, Kernel 6.17.2-2-pve):**
+
+- Getesteter Installer-Stand: Commit `3e73962` (`install/tinydroid.sh` SHA-256
+  `70bc69e4401208e030aa3c10d6670067090bc4557a49cde9ee87176e81fe7dc7`), Aufruf
+  exakt über den veröffentlichten One-Liner
+  (`raw.githubusercontent.com/HatchetMan111/TinyDroid-Proxmox/main/install/tinydroid.sh`)
+  → Exit 0. Frisch-Install und alle Updates liefen über diesen Raw-Weg.
+- Storage-Auswahl: `local-lvm` (Thin-Pool) hatte nur 18,2 GB frei bei 157,5 GB
+  Gesamtgröße (Reserve 39,4 GB) → automatisch `local` (21,7 GB frei) gewählt.
+- **CT 117 `tinydroid` @ `10.120.1.18:8080`**, `unprivileged: 1`, `onboot: 1`,
+  `features: nesting=1,keyctl=1`, Storage `local`, 2 vCPU / 2048 MB RAM / 8 GB
+  Disk, Template `debian-13-standard_13.6-1_amd64.tar.zst`.
+- Release `v0.11.5` von GitHub geladen, SHA256 `ea4dda0a…07730` gegen
+  `SHA256SUMS` geprüft; Dienst mit `--no-stats`; Laufzeit-RSS ~5–9 MB;
+  `systemctl is-active tinydroid nginx` = `active`; `/healthz` 200, ohne Login
+  401, Login `admin` + Admin-Passwort 200; `onboot: 1` explizit gesetzt und in
+  `pct config` bestätigt.
+- **Erster Lauf / Fixes:** Beim ersten Live-Lauf fehlte im Inner-Script
+  `INSTALL_DIR` (Commit `4b54630`), CT 117 wurde verworfen und über denselben
+  One-Liner frisch installiert → Exit 0. Zweiter Fund: `pct stop --timeout`
+  gibt es auf PVE 9 nicht (Commit `2dc613d`). Beide Fixes sind gepusht und
+  erneut live verifiziert.
+- **Reboot-Test** (`pct reboot 117`): nach ~2 s wieder `active`, `/healthz` 200,
+  Login 200, IP unverändert `10.120.1.18`, `onboot: 1`.
+- **Update-Test** (`--update` über denselben One-Liner, ohne Passwort): Exit 0,
+  Daten-Sentinel in `/var/lib/tinydroid` unverändert (Dateien 8 → 8, später
+  11 → 11), Admin-Passwort nicht zurückgesetzt (Login mit altem Passwort 200).
+  Update mit `--admin-password` schreibt die htpasswd neu und verifiziert den
+  Login; `--update --adb` → `127.0.0.1:5555` lauscht nur im CT; `--update --net`
+  → Env zurück auf `TINYDROID_EXTRA_ARGS="--net"`, Port 5555 wieder zu.
+- **One-Device-Sperre live:** zweite Instanz im selben CT → `Tinydroid is
+  already running on this computer. … process 93`, Exit-Code 3; `/dev/full` ist
+  im unprivilegierten LXC als Bind-Mount vom Host-devtmpfs sichtbar
+  (`devtmpfs udev … /full /dev/full`).
+- **UI-Check** (`harness/ui_check.py`, Playwright/Chromium) gegen die
+  Live-Instanz: **99/99 grün** – Basic Auth (ohne/falsch 401, richtig 200),
+  WebSocket `/ws` verbunden, Home-Screen gezeichnet (Canvas 720×1280), Mobile
+  320/360/375/390/414/430 px ohne horizontales Scrollen, Inputs ≥ 16 px,
+  Touch-Ziele ≥ 40 px, Desktop 768/1024/1280/1440/1920 px mit sichtbarem
+  `:focus-visible`, PWA-Manifest/Icons (192/512/maskable/180, `naturalWidth`
+  geprüft), Service Worker + Offline-Test über SSH-Tunnel auf `localhost`
+  (`ssh -N -L 18080:10.120.1.18:8080 root@10.120.1.11`): `set_offline(True)` →
+  Offline-Seite „Keine Verbindung“, kein weißer Bildschirm, keine JS-Fehler,
+  Cache enthält nur PWA-Shell-Dateien (kein `/`, `/ws`, `/api`), nach Online
+  lädt die App wieder.
+- **PWA/Offline-Status:** Manifest, Icons, Apple-Metas, `/sw.js` und
+  `/offline.html` vorhanden; im LAN-HTTP (`http://10.120.1.18:8080`) kein
+  Secure Context → Service Worker/Install-Prompt nur per HTTPS oder `localhost`
+  (dokumentiert, per Tunnel getestet). Online-only-App: offline klare Meldung,
+  Apps/Daten laufen im Container weiter.
+- **Vorschaubilder:** `docs/preview.png` (1440×900) + `docs/preview-mobile.png`
+  (390×844) direkt von der Live-UI aufgenommen (echter Home-Screen, keine
+  sensiblen Daten).
+- **Hinweis:** CT 117 bleibt als Live-Instanz laufen; entfernen mit
+  `--uninstall --yes`.
 
 ## Vorschaubilder
 
