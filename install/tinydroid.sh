@@ -541,6 +541,8 @@ INNER_HEAD
     printf 'TINYDROID_PAYLOAD_B64=%q\n' "$TINYDROID_PAYLOAD_B64"
     cat <<'INNER_BODY'
 
+INSTALL_DIR="/opt/tinydroid"
+DATA_DIR="/var/lib/tinydroid"
 WEB_DIR="${INSTALL_DIR}/web"
 ETC_DIR="/etc/tinydroid"
 SERVICE="tinydroid"
