@@ -74,7 +74,7 @@ schwere 3D-Spiele ruckeln).
 2. Ermittelt die neueste Tinydroid-Version über die GitHub-Release-API
    (`--version X.Y.Z` pinnt; `TINYDROID_VERSION=…` alternativ).
 3. Wählt Storage (Thin-Pool nur mit 25 %/min. 5 GB Reserve) und Debian-Template.
-4. Fragt (interaktiv) CT-ID, CPU,RAM, Disk, unprivileged, optionale statische IP,
+4. Fragt (interaktiv) CT-ID, CPU, RAM, Disk, unprivileged, optionale statische IP,
    Root-Passwort und **Admin-Passwort für die Web-UI** (verdeckt, min. 12 Zeichen;
    leer = generieren). Non-interactive: `CTID`, `ADMIN_PASSWORD`, … als Env.
 5. Legt den LXC an (`--unprivileged 1`, `nesting=1,keyctl=1`, `onboot: 1`).
@@ -178,9 +178,10 @@ Browser ──HTTP/Basic Auth──▶ nginx :8080 ──▶ Tinydroid :8090 (nu
 
 - **Mobil (320–430 px) & Desktop (1024–1920 px):** Die Tinydroid-Seite ist eine
   Telefon-Canvas (max. 960 px hoch, zentriert) mit responsivem Layout. Der
-  Installer injiziert per nginx `overflow-x: clip`, `overscroll-behavior-x: none`,
-  ≥ 40 px Touch-Ziele für Select/Buttons und `viewport-fit=cover` ist im
-  Upstream-HTML vorhanden. Geprüft mit Playwright über 320/360/375/390/414/430 px
+  Installer injiziert per nginx die fehlenden v0.11.5-Regeln: `overflow-x: clip`,
+  `overscroll-behavior-x: none`, `viewport-fit=cover`, Safe-Area-Padding,
+  mobile Canvas-Breitenbegrenzung, ≥ 40 px Touch-Ziele, 16-px-Select und
+  `:focus-visible`-Ringe. Geprüft mit Playwright über 320/360/375/390/414/430 px
   und 768/1024/1280/1440/1920 px (kein horizontales Scrollen, Touch-Ziele ≥ 40 px,
   sichtbare Fokus-Ringe).
 - **PWA-Bausteine (von nginx ausgeliefert, Manifest per `sub_filter` in die
@@ -201,6 +202,228 @@ Browser ──HTTP/Basic Auth──▶ nginx :8080 ──▶ Tinydroid :8090 (nu
   Fehlerseite). Für echte PWA-Installation auf dem Handy einen HTTPS-Reverse-
   Proxy (Caddy/nginx mit interner CA oder Tailscale) davorsetzen.
 
+## Produktiv nutzen – typische Abläufe
+
+Tinydroid ist ein **einzelnes Android-Gerät** im Container: eine App zur Zeit,
+ein Zuschauer (Browser-Tab) zur Zeit, ein Gerät pro PVE-Host. Es ist gedacht
+fürs Ausprobieren, Lesen, Testen und Entwickeln eigener Apps – nicht als
+Multi-User-Handy-Farm. Die Rezepte unten sind – soweit vermerkt – gegen die
+Live-Instanz (`CT 117`) geprüft.
+
+### 1. Apps installieren
+
+**Variante A – Drag & Drop (am einfachsten):** APK-Datei vom Rechner in das
+Browser-Fenster ziehen (`.apk`, `.xapk`, `.apks`, `.apkm`, `.zip`). Eine APK
+landet in `/data/app`, andere Dateien im Download-Ordner des Geräts. Bei
+mehrteiligen Paketen (`.xapk`/`.apks`) wird der passende Teil (arm64-v8a,
+Bildschirmdichte, Sprache) installiert.
+
+**Variante B – F-Droid als App-Store** (braucht `--net`, Default):
+
+1. Auf dem PC <https://f-droid.org/F-Droid.apk> herunterladen und ins
+   Browser-Fenster ziehen – oder direkt in den Container legen und den Dienst
+   neu starten:
+   ```bash
+   pct push <CTID> F-Droid.apk /var/lib/tinydroid/data/app/F-Droid.apk --perms 0644
+   pct exec <CTID> -- chown tinydroid:tinydroid /var/lib/tinydroid/data/app/F-Droid.apk
+   pct exec <CTID> -- systemctl restart tinydroid
+   ```
+   Tinydroid erkennt neue APKs in `/data/app` beim Start und legt das Icon auf
+   den Home-Screen. *(Live geprüft: F-Droid so installiert → Icon erscheint.)*
+2. Im Gerät **F-Droid** öffnen, Apps suchen und installieren. F-Droid liefert
+   nur freie Apps; Apps mit Play-Services-Anmeldung fehlen dort bzw.
+   funktionieren nicht.
+
+**Variante C – adb** (für eigene Debug-Builds): siehe Rezept 3.
+
+**App deinstallieren / Daten löschen:** Auf dem Home-Screen die App lange
+gedrückt halten (Menü) → *Clear data* bzw. *Uninstall*. Alternativ die APK aus
+`/var/lib/tinydroid/data/app/` löschen und `systemctl restart tinydroid`.
+
+### 2. Dateien in das Gerät und wieder heraus
+
+| Weg | Richtung | Beschreibung |
+|---|---|---|
+| Drag & Drop ins Browser-Fenster | rein | APK → `/data/app`, alles andere → `/sdcard/Download` (`/var/lib/tinydroid/storage/emulated/0/Download/`) |
+| `pct push <CTID> datei.pdf /var/lib/tinydroid/storage/emulated/0/Download/datei.pdf --perms 0644` + `chown tinydroid:tinydroid` | rein | direkt in den Download-Ordner; „Files“ und andere Apps sehen die Datei sofort |
+| `--share <Ordner>` (Laufzeitoption) | rein/raus | Ordner des Containers erscheint in Apps als `/sdcard/Computer` – ideal für Dokumente, PDFs, Notizen, Karten |
+| `pct exec <CTID> -- tar -C /var/lib/tinydroid/storage/emulated/0 -czf - Download > download.tar.gz` | raus | Download-Ordner des Geräts auf den Host holen |
+| `scp root@<CT-IP>:/var/lib/tinydroid/storage/emulated/0/Download/datei.pdf .` | raus | SSH im Container (Root-Passwort des CTs nötig) |
+| `adb pull` (mit `--adb`) | raus | für Entwickler, siehe Rezept 3 |
+
+**Gemeinsamen Ordner (`--share`) einrichten:**
+
+```bash
+pct exec <CTID> -- bash -c 'mkdir -p /var/lib/tinydroid/share && chown tinydroid:tinydroid /var/lib/tinydroid/share'
+pct exec <CTID> -- sed -i 's|^TINYDROID_EXTRA_ARGS=.*|TINYDROID_EXTRA_ARGS="--net --share /var/lib/tinydroid/share"|' /etc/tinydroid/tinydroid.env
+pct exec <CTID> -- systemctl restart tinydroid
+```
+
+Dateien, die auf dem Host nach `/var/lib/tinydroid/share/` gelegt werden
+(`chown tinydroid:tinydroid`), sehen Apps unter `/sdcard/Computer`; umgekehrt
+landet alles, was eine App dort hineinschreibt, auf dem Host in diesem Ordner.
+**Hinweis:** `--update --net` (bzw. `--offline`/`--adb`) baut
+`TINYDROID_EXTRA_ARGS` neu und überschreibt manuelle Zusätze wie `--share` –
+gewünschte Optionen danach wieder in `/etc/tinydroid/tinydroid.env` eintragen
+und `systemctl restart tinydroid`.
+
+**Gerät zurücksetzen (Werkszustand):** Apps, App-Daten und Einstellungen liegen
+in `/var/lib/tinydroid/data` und `/var/lib/tinydroid/storage`:
+
+```bash
+pct exec <CTID> -- systemctl stop tinydroid
+pct exec <CTID> -- rm -rf /var/lib/tinydroid/data /var/lib/tinydroid/storage /var/lib/tinydroid/.ram
+pct exec <CTID> -- systemctl start tinydroid   # legt data/ + storage/ frisch an
+```
+
+*(Live geprüft: Dienst startet danach wieder `active`, `data/` und `storage/`
+werden frisch angelegt.)*
+
+### 3. ADB – eigene Apps installieren, loggen, Bildschirmfotos
+
+Für die Entwicklung eigener Android-Apps (Android Studio, Gradle, Flutter,
+React Native) und für Skripte:
+
+```bash
+# 1) adb in der Laufzeit aktivieren (Port 5555, nur 127.0.0.1 im Container)
+bash -c "$(wget --no-cache --no-cookies -qLO - https://raw.githubusercontent.com/HatchetMan111/TinyDroid-Proxmox/main/install/tinydroid.sh)" -- --update --adb
+
+# 2) Port vom eigenen Rechner per SSH-Tunnel holen (auf dem Rechner laufen lassen)
+ssh -N -L 5555:127.0.0.1:5555 root@<CT-IP>
+
+# 3) adb (Android SDK Platform-Tools) auf dem eigenen Rechner:
+adb connect localhost:5555
+adb install -r app-debug.apk
+adb logcat
+adb shell am start -n org.example.app/.MainActivity
+adb shell pm list packages
+adb push datei.pdf /sdcard/Download/
+adb pull /sdcard/Download/ergebnis.txt .
+adb exec-out screencap -p > screen.png
+adb forward tcp:8080 tcp:8080     # Port im Gerät → Rechner; Apps erreichen den Rechner als 10.0.2.2
+```
+
+Wichtig: Native Libraries nur für **arm64-v8a** bauen; `input`, `monkey`,
+`uiautomator dump` und `run-as` funktionieren nur bei **debuggable** Apps
+(Debug-Builds) – Tinydroid erlaubt Automatisierung bewusst nur dort. Ein
+JDWP-Debugger („Debug“ in Android Studio) fehlt Upstream noch; „Run“ geht.
+`adb` ist im Container nicht mit einem Key gesichert – deshalb bleibt der Port
+auf `127.0.0.1` und wird nur per SSH-Tunnel erreichbar gemacht.
+
+### 4. Bedienung im Alltag (Browser)
+
+- Es kann **ein Browser-Tab** das Gerät bedienen; ein zweiter Tab übernimmt den
+  Bildschirm, der erste wird getrennt. Kein Multi-User-Betrieb.
+- Maus = Finger, Mausrad = Scrollen, **Esc**/Rechte Maustaste = Zurück,
+  **F11**/Alt+Enter = Vollbild, **Ctrl+R** = Gerät drehen, **Ctrl+V** = Einfügen,
+  **F10** = Bildrate, Tastatur schreibt in fokussierte Felder; unter dem Bild
+  Back, Home, Keyboard, Rotate, Full screen und FPS-Auswahl.
+- Spiele mit Tastatur: **Ctrl+Shift+F9** öffnet die Tastenbelegung (Tasten auf
+  Bildschirmpositionen legen, „Stick“ für W/A/S/D).
+- „Zum Home-Bildschirm“/PWA: siehe
+  [PWA, Mobil, Desktop & Offline](#pwa-mobil-desktop--offline) (Service
+  Worker/Install-Prompt nur mit HTTPS oder `localhost`).
+
+### 5. Laufzeitoptionen, Performance, Sprache & Zeitzone
+
+Laufzeitoptionen stehen in `/etc/tinydroid/tinydroid.env` und werden mit
+`systemctl restart tinydroid` aktiv:
+
+```bash
+pct exec <CTID> -- bash -c 'cat > /etc/tinydroid/tinydroid.env <<EOF
+TINYDROID_EXTRA_ARGS="--net --fps 60 --budget 80"
+EOF
+chown root:tinydroid /etc/tinydroid/tinydroid.env && chmod 0640 /etc/tinydroid/tinydroid.env'
+pct exec <CTID> -- systemctl restart tinydroid
+```
+
+Nützliche Upstream-Optionen (vollständige Liste: `tinydroid --help` bzw.
+[docs/usage.md](https://github.com/zhinea/tinydroid/blob/main/docs/usage.md)):
+
+| Option | Wirkung |
+|---|---|
+| `--net` / `--offline` | Apps dürfen ins Netz / nicht |
+| `--adb [PORT]` | adb auf `127.0.0.1:5555` (oder anderem Port) |
+| `--share DIR` | Ordner als `/sdcard/Computer` für Apps |
+| `--fps N` | Bildrate (30/60/90/120) |
+| `--gl cpu\|gpu\|auto` | OpenGL auf CPU (Default) oder GPU |
+| `--game` / `--no-game` | Spielmodus erzwingen/abschalten |
+| `--size WxH --dpi N` | anderer Bildschirm (z. B. Tablet) |
+| `--locale de-DE` | Sprache/Land (sonst wie Container/Computer) |
+| `--budget MB` / `--no-pack` | Speicherbudget (Default 50) / kein Packen |
+| `--no-jit` / `--safe-writes` | native Code-Übersetzung aus / Schreiben wie ein Handy |
+| `--565` | 16-Bit-Farben (weniger Speicher) |
+| `--proxy URL` | HTTP-Proxy für Apps |
+| `--log 2..7` | Log-Detail (2 = alles, 7 = fast nichts) |
+
+- **Zeitzone/Sprache:** Das Gerät folgt dem Container. Zeitzone setzen:
+  `pct exec <CTID> -- timedatectl set-timezone Europe/Berlin` (danach
+  `systemctl restart tinydroid`). Sprache auch in den Geräte-**Settings →
+  Language and region**.
+- **Performance:** Tinydroid selbst braucht 5–25 MB; die ARM64-Übersetzung (JIT)
+  mag 2 Kerne. Schwere 3D-Spiele sind ohne GPU langsam → `--gl cpu` ist der
+  sichere Standard; bei Problemen mit dem GPU-Modus in den Settings „Straight
+  to the window“ ausschalten.
+- **App stürzt ab:** einmal mit `--no-jit` und einmal mit `--no-pack` in
+  `TINYDROID_EXTRA_ARGS` testen – Upstream nennt das die erste Diagnose.
+- **WebView/Webseiten in Apps:** Tinydroid hat keine eigene Web-Engine, sondern
+  nutzt Chromium im Container. Optional nachinstallieren:
+  `pct exec <CTID> -- apt-get update && pct exec <CTID> -- apt-get install -y chromium`
+  (danach `systemctl restart tinydroid`). Ohne Browser öffnet die App die Seite
+  im Browser des Rechners.
+- **Disk voll:** `pct resize <CTID> rootfs +2G` (GUI oder `pct resize`), danach
+  in der App Platz schaffen. 8 GB reichen für den Alltag; viele Apps/Medien
+  brauchen mehr (siehe Ressourcen-Tabelle).
+
+### 6. Backup, Restore und Umzug
+
+**Nur die Nutzdaten sichern** (Apps, App-Daten, Einstellungen, Downloads –
+alles in `/var/lib/tinydroid`, ohne Programm/Image):
+
+```bash
+pct exec <CTID> -- tar -C /var/lib/tinydroid -czf - . > tinydroid-data-$(date +%F).tar.gz
+```
+
+**Wiederherstellen** (z. B. nach Neuinstallation oder auf einem anderen
+PVE-Host mit demselben Installer):
+
+```bash
+pct push <CTID> tinydroid-data-2026-12-29.tar.gz /root/tinydroid-data.tar.gz --perms 0600
+pct exec <CTID> -- systemctl stop tinydroid
+pct exec <CTID> -- tar -C /var/lib/tinydroid -xzf /root/tinydroid-data.tar.gz
+pct exec <CTID> -- bash -c 'chown -R tinydroid:tinydroid /var/lib/tinydroid && rm -f /root/tinydroid-data.tar.gz'
+pct exec <CTID> -- systemctl start tinydroid
+```
+
+**Komplett-Backup des Containers:** `vzdump <CTID> --storage <backup-storage> --compress zstd`
+(oder Snapshot im Proxmox-GUI); Restore:
+`pct restore <neue-id> <vzdump-datei> --storage <storage>`. Einmal im Jahr eine
+**Restore-Probe** in einen Test-CT machen und Login/Apps prüfen. 3-2-1-Regel:
+eine Kopie auf ein zweites Medium/Offsite.
+
+### 7. Updates, Passwort, Betrieb
+
+```bash
+# Update über den veröffentlichten One-Liner (Daten + Passwort bleiben)
+bash -c "$(wget --no-cache --no-cookies -qLO - https://raw.githubusercontent.com/HatchetMan111/TinyDroid-Proxmox/main/install/tinydroid.sh)" -- --update
+
+# Admin-Passwort ändern
+bash -c "$(wget --no-cache --no-cookies -qLO - https://raw.githubusercontent.com/HatchetMan111/TinyDroid-Proxmox/main/install/tinydroid.sh)" -- --update --admin-password 'NeuesPasswort1234'
+
+# Status (Container, Service, Version, HTTP/Login, Manifest)
+bash -c "$(wget --no-cache --no-cookies -qLO - https://raw.githubusercontent.com/HatchetMan111/TinyDroid-Proxmox/main/install/tinydroid.sh)" -- --status --admin-password 'MeinSicheresPasswort123'
+```
+
+- Vor jedem Update ein Backup (Rezept 6); danach `--status` und Login prüfen.
+  Upstream empfiehlt, mit demselben Datenordner nicht auf 0.11.0
+  zurückzugehen.
+- Version pinnen: `--update --version 0.11.5` (lädt und setzt diese Version;
+  Daten/Passwort bleiben).
+- Logs: `pct exec <CTID> -- journalctl -u tinydroid -f` (bzw. `-u nginx`);
+  `/healthz` (ohne Login) eignet sich für Uptime-Checks.
+- Neustart-Test: `pct reboot <CTID>` – `onboot: 1` ist gesetzt, nach ~2 s ist
+  der Service wieder aktiv.
+
 ## Produktiv nutzen – Schritt für Schritt
 
 1. **Vorbereiten & sichern:** Snapshot/Backup des Proxmox-Hosts bzw. der
@@ -212,46 +435,46 @@ Browser ──HTTP/Basic Auth──▶ nginx :8080 ──▶ Tinydroid :8090 (nu
    URL/CTID/Passwort notieren. Bei Automation `ADMIN_PASSWORD` und `CT_PASSWORD`
    setzen statt Zufallswerte zu erzeugen.
 3. **Erster Login:** `http://<CT-IP>:8080` öffnen, `admin` + Admin-Passwort
-   eingeben. Passwort ändern: Installer erneut mit `--update --admin-password
-   'NeuesPasswort…'` ausführen (schreibt nur die htpasswd-Datei neu; Daten und
-   Apps bleiben).
+   eingeben. Passwort ändern: `--update --admin-password 'NeuesPasswort…'`
+   (schreibt nur die htpasswd-Datei neu; Daten und Apps bleiben).
 4. **Netzwerk & Absicherung:** Port 8080 nur im LAN/VPN erreichbar lassen; keine
    Portfreigabe ins Internet (Basic Auth über HTTP ist Klartext im LAN). Für
-   HTTPS/TLS einen Reverse Proxy mit Zertifikat davor setzen. CT-Firewall/PVE-
-   Firewall-Regeln prüfen. Root-Passwort des CTs ist nur für `pct enter`
-   relevant.
-5. **App konfigurieren:** APKs per Drag & Drop installieren; Einstellungen und
-   Apps liegen in `/var/lib/tinydroid`. Zeitzone/Sprache des Geräts folgen dem
-   Container (`Europe/Berlin` im CT setzen: `timedatectl set-timezone
-   Europe/Berlin`). Laufzeitoptionen (z. B. `--adb`, `--offline`, `--share
-   /pfad`) stehen in `/etc/tinydroid/tinydroid.env` → danach `systemctl restart
-   tinydroid`.
-6. **Backup einrichten & testen:** Sichern muss nur **`/var/lib/tinydroid`**
-   (Apps, Daten, Einstellungen; `tinydroid.log`). Nächtlicher `vzdump`-Job des
-   CTs auf ein zweites Ziel genügt. **Einmal Wiederherstellung proben** (z. B.
-   `vzdump` → Test-CT restoren → Login/Apps prüfen). 3-2-1-Regel beachten.
+   HTTPS/TLS einen Reverse Proxy mit Zertifikat davorsetzen. CT-/PVE-Firewall
+   prüfen. Port 8090 (Tinydroid) ist nur an `127.0.0.1` gebunden; `adb` (optional,
+   `127.0.0.1:5555`) nur per SSH-Tunnel nutzen.
+5. **Apps & Daten einrichten:** F-Droid und gewünschte Apps installieren
+   (Rezept 1), Dateien per Drag & Drop oder `--share` bereitstellen (Rezept 2),
+   Sprache/Zeitzone setzen (Rezept 5). Einstellungen und Apps liegen in
+   `/var/lib/tinydroid`.
+6. **Backup einrichten & testen:** Nächtlicher `vzdump`-Job des CTs auf ein
+   zweites Ziel (oder Daten-Tar aus Rezept 6) und **einmal eine
+   Wiederherstellung proben**. 3-2-1-Regel beachten.
 7. **Updates:** Regelmäßig `--update` über denselben veröffentlichten One-Liner
    ausführen (lädt das neueste offizielle Release, prüft SHA256, ersetzt
    Programm + Image, behält `/var/lib/tinydroid`, Passwort und Env). Vorher
-   Backup; danach `--status` und Login prüfen. Upstream empfiehlt, nicht mit
-   demselben Datenordner auf 0.11.0 zurückzugehen.
-8. **Betrieb & Monitoring:** `--status` (Container, Service, `/healthz`, 401 ohne
-   Login, 200 mit Login, Manifest), `pct status <id>`, `systemctl status
-   tinydroid`, `journalctl -u tinydroid -n 100`. `onboot: 1` ist gesetzt; einmal
-   `pct reboot <id>` testen. `/healthz` eignet sich für Uptime-Checks.
+   Backup; danach `--status` und Login prüfen.
+8. **Betrieb & Monitoring:** `--status`, `pct status <id>`, `systemctl status
+   tinydroid`, `journalctl -u tinydroid -n 100`, `/healthz` als Uptime-Check;
+   einmal `pct reboot <id>` testen (Autostart + Erreichbarkeit).
 9. **Sicherheit regelmäßig prüfen:** starkes individuelles Admin-Passwort,
-   OS-Updates im CT (`apt update && apt upgrade`), Updates des Installers,
-   Zugriff nur im LAN, Backups gegen Verlust/Ransomware schützen. Upstream-
-   Telemetrie ist aus (`--no-stats`), Apps selbst können aber natürlich mit
-   `--net` nach außen kommunizieren – mit `--offline` (bzw. `--update --offline`)
-   abschaltbar.
+   OS-Updates im CT (`apt update && apt upgrade`), Installer-Updates, Zugriff
+   nur im LAN, Backups gegen Verlust/Ransomware schützen. Upstream-Telemetrie
+   ist aus (`--no-stats`); Apps können mit `--net` selbstständig ins Netz
+   (abschaltbar mit `--offline`, z. B. `--update --offline`).
 10. **Deinstallation / Datenlöschung:** `--uninstall --yes` entfernt Container
     inkl. `/var/lib/tinydroid` und `/opt/tinydroid`; eigene Backups/Kopien
-    separat löschen. Danach `pvesm status` prüfen.
+    separat löschen. Danach `pvesm status` prüfen. Für einen Geräte-Reset ohne
+    Neuinstallation siehe Rezept 2.
 11. **Rechtliches & Grenzen:** Lizenz beachten (keine gewerbliche Nutzung ohne
     Upstream-Lizenz), Datenschutz-Kurzfassung unten lesen; öffentliche oder
     gewerbliche Bereitstellung nur nach rechtlicher Prüfung (Impressum,
     Datenschutzerklärung, AVV) – liegt in der Verantwortung des Betreibers.
+12. **Was Tinydroid produktiv kann – und was nicht:** Gut für Lesen/Notizen/
+    Referenzen (z. B. Markor, Reader), leichte 2D-Apps, F-Droid-Apps ohne
+    Google-Dienste, Testen eigener Debug-Builds per adb. Nicht geeignet für
+    Play-Services-Apps, Kamera/Telefonie/Bluetooth/Sensoren, schwere 3D-Spiele,
+    Hintergrund-Aufgaben (Alarme/Jobs laufen nur, solange die App offen ist),
+    mehrere Nutzer/Geräte gleichzeitig oder Anti-Cheat-Spiele.
 
 ## Update, Status, Deinstall
 
@@ -400,6 +623,12 @@ der Zusammenfassung.
   Secure Context → Service Worker/Install-Prompt nur per HTTPS oder `localhost`
   (dokumentiert, per Tunnel getestet). Online-only-App: offline klare Meldung,
   Apps/Daten laufen im Container weiter.
+- **Zusatz-Checks (Rezepte):** F-Droid-APK per `pct push` nach
+  `/var/lib/tinydroid/data/app/` gelegt + Dienst-Neustart → F-Droid erscheint
+  auf dem Home-Screen; `--share /var/lib/tinydroid/share` in
+  `/etc/tinydroid/tinydroid.env` → Dienst startet `active`; Geräte-Reset
+  (`data/` + `storage/` entfernt, Neustart) → `data/` + `storage/` werden frisch
+  angelegt, Service aktiv, `/healthz` 200.
 - **Vorschaubilder:** `docs/preview.png` (1440×900) + `docs/preview-mobile.png`
   (390×844) direkt von der Live-UI aufgenommen (echter Home-Screen, keine
   sensiblen Daten).
