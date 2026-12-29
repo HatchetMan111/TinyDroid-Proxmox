@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Tinydroid – keine Verbindung</title>
+<meta name="theme-color" content="#0b2a6f">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icons/favicon-32.png" sizes="32x32" type="image/png">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon-180.png">
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; min-height: 100%; background: #0b2a6f; color: #fff;
+    font: 16px/1.5 system-ui, -apple-system, `Segoe UI`, sans-serif; }
+  main { min-height: 100vh; min-height: 100dvh; display: grid; place-content: center;
+    justify-items: center; text-align: center; padding: 24px calc(20px + env(safe-area-inset-right))
+      24px calc(20px + env(safe-area-inset-left)); gap: 14px; }
+  .card { max-width: 460px; width: 100%; background: #12337d; border: 1px solid #3a5aa8;
+    border-radius: 18px; padding: 28px 22px; display: grid; gap: 12px; justify-items: center; }
+  img { width: 84px; height: 84px; border-radius: 20px; }
+  h1 { font-size: 1.35rem; margin: 0; }
+  p { margin: 0; color: #cfe0fb; }
+  button { min-height: 44px; padding: 10px 20px; margin-top: 6px; border: 0; border-radius: 12px;
+    background: #7fb0ff; color: #0b2a6f; font: 600 16px/1.2 inherit; cursor: pointer; }
+  button:hover, button:focus-visible { background: #a9c9ff; outline: 3px solid #fff; outline-offset: 2px; }
+  small { color: #9fb8e8; display: block; margin-top: 4px; }
+</style>
+</head>
+<body>
+<main>
+  <div class="card">
+    <img src="/icons/icon-192.png" alt="Tinydroid">
+    <h1>Keine Verbindung</h1>
+    <p>Die Tinydroid-Oberfläche ist ein Live-Bildschirm vom Server. Ohne Netzwerkverbindung zum Proxmox-Container kann sie nicht angezeigt werden.</p>
+    <p><small>Tinydroid (der Android-Bildschirm) läuft im Container weiter – Apps und Daten bleiben erhalten. Sobald die Verbindung wieder steht, geht es weiter.</small></p>
+    <button type="button" onclick="location.reload()">Erneut versuchen</button>
+  </div>
+</main>
+</body>
+</html>
