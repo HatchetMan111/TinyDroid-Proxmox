@@ -1014,7 +1014,7 @@ uninstall_script() {
     fi
   fi
   if container_running; then
-    pct stop "$CTID" --timeout 60 || true
+    pct stop "$CTID" || true
   fi
   pct destroy "$CTID" --purge
   msg_ok "Container ${CTID} (${APP_NAME}) entfernt."
@@ -1050,7 +1050,7 @@ main() {
   if pct status "$CTID" &>/dev/null; then
     if ((FORCE)); then
       if ((ASSUME_YES)) || ask_yes_no "Container ${CTID} wirklich löschen und neu anlegen?" n; then
-        if container_running; then pct stop "$CTID" --timeout 60 || true; fi
+        if container_running; then pct stop "$CTID" || true; fi
         pct destroy "$CTID" --purge
         msg_warn "Container ${CTID} gelöscht (--force) – lege neu an."
       else
