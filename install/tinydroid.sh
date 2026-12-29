@@ -145,6 +145,7 @@ ${APP_NAME}-Installer für Proxmox VE (v${INSTALLER_VERSION})
     --version V              Tinydroid-Version pinnen (z. B. 0.11.5; Default: neueste)
     --admin-password PW      Login-Passwort für die Web-UI (User: admin)
     --offline                Apps haben kein Netz (kein --net)
+    --net                    Apps dürfen ins Netz (Default; für --update zum Wiederaktivieren)
     --adb                    adb im Container auf 127.0.0.1:5555 aktivieren
     --non-interactive        Keine Rückfragen (Defaults + Umgebungsvariablen)
     --yes, -y                Rückfragen automatisch mit ja beantworten
@@ -183,6 +184,7 @@ parse_args() {
       --debug|-x)        set -x ;;
       --non-interactive) NON_INTERACTIVE=1 ;;
       --offline)         EXTRA_FLAGS_SET=1; APP_NET=0 ;;
+      --net)             EXTRA_FLAGS_SET=1; APP_NET=1 ;;
       --adb)             EXTRA_FLAGS_SET=1; APP_ADB=1 ;;
       --id|--ctid)
         (( i < ${#args[@]} )) || { msg_err "Wert fehlt für $arg"; exit 1; }

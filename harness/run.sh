@@ -549,10 +549,13 @@ run_installer 0 CTID=150 CT_PASSWORD="$CT_PW" ADMIN_PASSWORD="$ADMIN_PW" MOCK_PV
 envtxt=$(cat "$STATE/pushed/tinydroid-setup.env")
 if [ "$(b64val EXTRA_ARGS_B64)" = "--net --adb 5555" ]; then pass "--adb: EXTRA_ARGS='--net --adb 5555'"; else fail "--adb: EXTRA_ARGS (ist: $(b64val EXTRA_ARGS_B64))"; fi
 
-begin "20) Update mit --offline setzt Env neu (WRITE_ENV=1)"
+begin "20) Update mit --offline setzt Env neu (WRITE_ENV=1)"; danach --net wieder an
 run_installer 0 CTID=150 CT_PASSWORD="$CT_PW" ADMIN_PASSWORD="$ADMIN_PW" -- --update --offline
 envtxt=$(cat "$STATE/pushed/tinydroid-setup.env")
 if [ "$(b64val WRITE_ENV_B64)" = "1" ]; then pass "Update --offline: WRITE_ENV=1"; else fail "Update --offline: WRITE_ENV (ist $(b64val WRITE_ENV_B64))"; fi
+run_installer 0 CTID=150 CT_PASSWORD="$CT_PW" ADMIN_PASSWORD="$ADMIN_PW" -- --update --net
+envtxt=$(cat "$STATE/pushed/tinydroid-setup.env")
+if [ "$(b64val EXTRA_ARGS_B64)" = "--net" ] && [ "$(b64val WRITE_ENV_B64)" = "1" ]; then pass "Update --net: EXTRA_ARGS='--net', WRITE_ENV=1"; else fail "Update --net: EXTRA_ARGS (ist: $(b64val EXTRA_ARGS_B64))"; fi
 
 begin "21) Fehlerkette: Inner-Script schlägt fehl → Exit 1 + Diagnose"
 reset_state
